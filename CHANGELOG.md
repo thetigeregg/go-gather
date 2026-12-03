@@ -449,3 +449,7 @@
 ## v0.32.4 - 2026-11-24
 
 - 2f6d4ff chore(deps): bump fastlane from 2.240.1 to 2.242.0 in /ios (#140)
+
+## v0.32.5 - 2026-12-03
+
+- 4b51be4 fix(server): read announced MSP/HOME sprites in shiny list rows (#147)
