@@ -749,6 +749,20 @@ describe('parseShinyReleases', () => {
     );
   });
 
+  it('ignores a non-GO sprite repeating a GO code in the same row', () => {
+    const releases = parseShinyReleases(
+      shinyPage([
+        '{{lop/shiny/GO|0361|Snorunt|{{MSP/GO|size=80|0361 s|Snorunt}}|' +
+          '{{MSP/HOME|0361 s|Snorunt}}|December 22, 2017|Event}}',
+      ])
+    );
+
+    expect(releases.filter((r) => r.dexNr === 361)).toEqual([
+      { dexNr: 361, formCode: '', dynamax: false, releasedOn: '2017-12-22' },
+    ]);
+    expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining('non-GO'));
+  });
+
   it('throws on an unreadable date', () => {
     expect(() =>
       parseShinyReleases(
@@ -983,6 +997,9 @@ describe('parseShinyReleases', () => {
 
   it('throws when far fewer families than expected are parsed', () => {
     expect(() => parseShinyReleases(shinyPage([], 50))).toThrow(/only 50 shiny families parsed/);
+    expect(() => parseShinyReleases(shinyPage([], 400).replaceAll('{{MSP/GO|', '{{MSP|'))).toThrow(
+      /only 0 shiny families have GO sprites/
+    );
   });
 });
 

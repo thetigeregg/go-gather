@@ -694,6 +694,7 @@ export function parseShinyReleases(shinyPage: string): DatedShinyRelease[] {
   }
 
   const releases = new Map<string, DatedShinyRelease>();
+  let goFamilies = 0;
   for (const args of rows) {
     const positional = args.filter((arg) => !NAMED_ARGUMENT.test(arg)).map((arg) => arg.trim());
     if (positional.length < 5) {
@@ -714,7 +715,7 @@ export function parseShinyReleases(shinyPage: string): DatedShinyRelease[] {
     const cells = `${encounter}${evolutionOnly}`;
     // A non-GO sprite (MSP/HOME, …) is a shiny GO has no sprite for yet:
     // announced, not out. The loop below decides when it gets a date.
-    const pokemon = withRowRegion(
+    const sprites = withRowRegion(
       [
         ...parseMspGoCodes(cells).map((code) => ({ ...code, onGo: true })),
         ...parseMspGoCodes(cells, MSP_NON_GO_TEMPLATE).map((code) => ({ ...code, onGo: false })),
@@ -722,10 +723,20 @@ export function parseShinyReleases(shinyPage: string): DatedShinyRelease[] {
       args,
       Number(rowDex)
     );
-    if (pokemon.length === 0) {
+    if (sprites.length === 0) {
       throw new Error(`Bulbapedia: no Pokemon sprite in shiny row for ${family}`);
     }
-    const rowHasGoSprite = pokemon.some((code) => code.onGo);
+    // A non-GO sprite repeating one of the row's GO codes adds nothing.
+    const goCodes = new Set(
+      sprites.filter((code) => code.onGo).map((code) => `${String(code.dexNr)}|${code.formCode}`)
+    );
+    const pokemon = sprites.filter(
+      (code) => code.onGo || !goCodes.has(`${String(code.dexNr)}|${code.formCode}`)
+    );
+    const rowHasGoSprite = goCodes.size > 0;
+    if (rowHasGoSprite) {
+      goFamilies += 1;
+    }
     const datedNonGo: string[] = [];
     const skippedNonGo: string[] = [];
     const dynamax = SHINY_DYNAMAX_FLAG.test(cells);
@@ -789,6 +800,13 @@ export function parseShinyReleases(shinyPage: string): DatedShinyRelease[] {
         `Bulbapedia: shiny ${family} has date notes it can't apply (${[...unused, ...unread].join(', ')}) — using the row date.`
       );
     }
+  }
+  // Rows with no GO sprite are dated as announced shinies, so a site-wide
+  // switch away from MSP/GO sprites would otherwise pass as all-announced.
+  if (goFamilies < MIN_SHINY_FAMILIES) {
+    throw new Error(
+      `Bulbapedia: only ${String(goFamilies)} shiny families have GO sprites (expected at least ${String(MIN_SHINY_FAMILIES)}) — page layout may have changed.`
+    );
   }
   return [...releases.values()];
 }
