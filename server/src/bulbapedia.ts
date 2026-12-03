@@ -175,6 +175,8 @@ const MSP_GO_TEMPLATE = /\{\{MSP\/GO\|([^}]*)\}\}/g;
 // unreleased lists and in release rows, since Bulbapedia lists an announced
 // release (e.g. a Mega) before GO has a sprite for it.
 const MSP_ANY_TEMPLATE = /\{\{MS(?:P(?:\/(?:GO|HOME))?)?\|([^}]*)\}\}/g;
+// Just the non-GO sprite templates (`{{MSP|…}}`, `{{MS|…}}`, `{{MSP/HOME|…}}`).
+const MSP_NON_GO_TEMPLATE = /\{\{MS(?:P(?:\/HOME)?)?\|([^}]*)\}\}/g;
 const MSP_GO_OPENER = '{{MSP/GO|';
 const UNRELEASED_FORMS_INTRO = 'yet to be made available';
 // Dex numbers alone, from any sprite template — for scanning commented-out
@@ -672,7 +674,9 @@ export function parseSpeciesReleases(availabilityPage: string): DatedSpeciesRele
  * `{{lop/shiny/GO|…}}` row is one evolution (or regional) family; its
  * positional arguments are dex, family, the Encounter cell, the
  * Evolution-only cell, the date cell, then event and rates. Codes in either
- * cell have a released shiny. The date cell is free text whose first date
+ * cell have a released (or announced) shiny; an announced one may only have
+ * a non-GO sprite (MSP/HOME), dated only when the row has no GO sprite or
+ * a note dates it, and warned about. The date cell is free text whose first date
  * is the family's shiny debut, and which later notes can override: a
  * Gigantamax, Mega or Primal code takes its form's noted date, and a row
  * flagged `dynamax=yes` gets a Dynamax date from its Dynamax notes (see
@@ -708,10 +712,22 @@ export function parseShinyReleases(shinyPage: string): DatedShinyRelease[] {
     }
 
     const cells = `${encounter}${evolutionOnly}`;
-    const pokemon = withRowRegion(parseMspGoCodes(cells), args, Number(rowDex));
+    // A non-GO sprite (MSP/HOME, …) is a shiny GO has no sprite for yet:
+    // announced, not out. The loop below decides when it gets a date.
+    const pokemon = withRowRegion(
+      [
+        ...parseMspGoCodes(cells).map((code) => ({ ...code, onGo: true })),
+        ...parseMspGoCodes(cells, MSP_NON_GO_TEMPLATE).map((code) => ({ ...code, onGo: false })),
+      ],
+      args,
+      Number(rowDex)
+    );
     if (pokemon.length === 0) {
-      throw new Error(`Bulbapedia: no MSP/GO Pokemon in shiny row for ${family}`);
+      throw new Error(`Bulbapedia: no Pokemon sprite in shiny row for ${family}`);
     }
+    const rowHasGoSprite = pokemon.some((code) => code.onGo);
+    const datedNonGo: string[] = [];
+    const skippedNonGo: string[] = [];
     const dynamax = SHINY_DYNAMAX_FLAG.test(cells);
     const notes = shinyDateNotes(dateCell);
     const used = new Set<NotedDate>();
@@ -723,13 +739,24 @@ export function parseShinyReleases(shinyPage: string): DatedShinyRelease[] {
       return note?.releasedOn;
     };
 
-    for (const { dexNr, formCode, name } of pokemon) {
+    for (const { code, dexNr, formCode, name, onGo } of pokemon) {
       const megaSuffix = MEGA_CODES[formCode];
       const noted = formCode.endsWith(GIGANTAMAX_CODE_SUFFIX)
         ? noteFor(notes.gigantamax, name)
         : megaSuffix
           ? noteFor(notes.mega, `${name}|${megaSuffix}`)
           : undefined;
+      // A non-GO sprite takes the row's first date only when the whole row
+      // is announced (no GO sprite: Type: Null before GO Tour: Alola);
+      // otherwise that date is another member's debut, so it needs a dated
+      // note of its own ("TBA (Mega Froslass)" isn't one).
+      if (!onGo) {
+        if (noted === undefined && rowHasGoSprite) {
+          skippedNonGo.push(code);
+          continue;
+        }
+        datedNonGo.push(code);
+      }
       const release: DatedShinyRelease = {
         dexNr,
         formCode,
@@ -741,6 +768,14 @@ export function parseShinyReleases(shinyPage: string): DatedShinyRelease[] {
           noteFor(notes.dynamax, name) ?? notes.familyDynamax ?? releasedOn;
       }
       mergeShinyRelease(releases, release);
+    }
+    if (datedNonGo.length > 0) {
+      console.warn(`Bulbapedia: shiny ${family} dates non-GO sprites ${datedNonGo.join(', ')}.`);
+    }
+    if (skippedNonGo.length > 0) {
+      console.warn(
+        `Bulbapedia: shiny ${family} skips non-GO sprites ${skippedNonGo.join(', ')} — no date of their own.`
+      );
     }
     // A note no code used names a Pokemon not in the row, or one whose form
     // isn't (a typo, or a format this parser doesn't read) — say which, since
@@ -762,7 +797,7 @@ export function parseShinyReleases(shinyPage: string): DatedShinyRelease[] {
  * without the region letter in the code; give those codes the letter. Only
  * the row's own species: a separate species the row also lists (Perrserker
  * in Galarian Meowth's row) isn't regional. */
-function withRowRegion(pokemon: PokemonCode[], args: string[], rowDex: number): PokemonCode[] {
+function withRowRegion<T extends PokemonCode>(pokemon: T[], args: string[], rowDex: number): T[] {
   const formArgument = args.map((arg) => ROW_FORM_ARGUMENT.exec(arg)).find(Boolean)?.[1] ?? '';
   const letter = REGION_WORD_LETTERS[formArgument.trim().split(/\s+/)[0] ?? ''];
   if (!letter) {
