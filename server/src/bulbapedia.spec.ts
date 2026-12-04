@@ -110,6 +110,18 @@ describe('parseDynamaxReleases', () => {
     expect(releases).toHaveLength(101);
   });
 
+  it('ignores table lines before the first row, such as a caption', () => {
+    const releases = parseDynamaxReleases(
+      dynamaxPage([]).replace(
+        '{| class="roundy"',
+        '{| class="roundy"\n|+ Caption naming {{MSP/GO|0151|Mew}}'
+      )
+    );
+
+    expect(releases.some((r) => r.dexNr === 151)).toBe(false);
+    expect(releases).toHaveLength(100);
+  });
+
   it('keeps announced future releases, with their date', () => {
     const releases = parseDynamaxReleases(
       dynamaxPage([row('Oct 19, 2026', '{{MSP/GO|0215|Sneasel}}')])
@@ -1077,6 +1089,40 @@ describe('fetchWikitext', () => {
         );
       }
     );
+
+    it('cancels the failed response body before retrying', async () => {
+      const cancel = vi.fn(() => Promise.resolve());
+      let call = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() =>
+          Promise.resolve(
+            call++ === 0
+              ? {
+                  ok: false,
+                  status: 503,
+                  statusText: 'Error',
+                  headers: new Headers(),
+                  body: { cancel },
+                }
+              : {
+                  ok: true,
+                  status: 200,
+                  statusText: 'OK',
+                  headers: new Headers(),
+                  json: () => Promise.resolve({ parse: { wikitext: 'text' } }),
+                }
+          )
+        )
+      );
+
+      const result = fetchWikitext('Dynamax (GO)');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      await expect(result).resolves.toBe('text');
+    });
 
     it('waits before each retry', async () => {
       const fetchMock = stubFetch(
