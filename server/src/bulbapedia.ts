@@ -977,6 +977,8 @@ async function fetchDirect(url: URL, page: string): Promise<WikitextResponse> {
     ) {
       break;
     }
+    // Discarding the error body frees the connection while we wait.
+    await response.body?.cancel();
     const delay = GATEWAY_RETRY_DELAYS_MS[attempt];
     console.log(
       `Bulbapedia: "${page}" returned ${String(response.status)}, retrying in ${String(delay / 1000)}s.`
