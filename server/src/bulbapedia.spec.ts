@@ -1004,21 +1004,26 @@ describe('parseShinyReleases', () => {
 });
 
 describe('fetchWikitext', () => {
-  function stubFetch(response: {
+  interface StubResponse {
     ok: boolean;
     status: number;
     body: unknown;
     headers?: Record<string, string>;
-  }) {
-    const fetchMock = vi.fn((_input: URL, _init?: RequestInit) =>
-      Promise.resolve({
+  }
+
+  /** Answers each request with the next response, repeating the last. */
+  function stubFetch(...responses: [StubResponse, ...StubResponse[]]) {
+    let call = 0;
+    const fetchMock = vi.fn((_input: URL, _init?: RequestInit) => {
+      const response = responses[Math.min(call++, responses.length - 1)];
+      return Promise.resolve({
         ok: response.ok,
         status: response.status,
         statusText: response.ok ? 'OK' : 'Error',
         headers: new Headers(response.headers),
         json: () => Promise.resolve(response.body),
-      })
-    );
+      });
+    });
     vi.stubGlobal('fetch', fetchMock);
     return fetchMock;
   }
@@ -1036,12 +1041,89 @@ describe('fetchWikitext', () => {
     expect(headers?.['User-Agent']).toContain('go-gather');
   });
 
-  it('throws when the request fails', async () => {
-    stubFetch({ ok: false, status: 503, body: {} });
+  it('throws when the request fails, without retrying a non-gateway error', async () => {
+    const fetchMock = stubFetch({ ok: false, status: 404, body: {} });
 
     await expect(fetchWikitext('Dynamax (GO)')).rejects.toThrow(
-      /failed to fetch "Dynamax \(GO\)": 503 Error$/
+      /failed to fetch "Dynamax \(GO\)": 404 Error$/
     );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  describe('gateway error retries', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([502, 503, 504])(
+      'retries a %i and returns the page once it recovers',
+      async (status) => {
+        const fetchMock = stubFetch(
+          { ok: false, status, body: {} },
+          { ok: true, status: 200, body: { parse: { wikitext: 'text' } } }
+        );
+
+        const result = fetchWikitext('Dynamax (GO)');
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        await expect(result).resolves.toBe('text');
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(console.log).toHaveBeenCalledWith(
+          `Bulbapedia: "Dynamax (GO)" returned ${String(status)}, retrying in 10s.`
+        );
+      }
+    );
+
+    it('waits before each retry', async () => {
+      const fetchMock = stubFetch(
+        { ok: false, status: 503, body: {} },
+        { ok: false, status: 503, body: {} },
+        { ok: true, status: 200, body: { parse: { wikitext: 'text' } } }
+      );
+
+      const result = fetchWikitext('Dynamax (GO)');
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(result).resolves.toBe('text');
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('gives up after three attempts with the last failure', async () => {
+      const fetchMock = stubFetch({ ok: false, status: 503, body: {} });
+
+      const result = fetchWikitext('Dynamax (GO)');
+      const assertion = expect(result).rejects.toThrow(
+        /failed to fetch "Dynamax \(GO\)": 503 Error$/
+      );
+      await vi.advanceTimersByTimeAsync(40_000);
+
+      await assertion;
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('does not retry a Cloudflare-mitigated gateway error', async () => {
+      const fetchMock = stubFetch({
+        ok: false,
+        status: 503,
+        body: {},
+        headers: { 'cf-mitigated': 'challenge' },
+      });
+
+      await expect(fetchWikitext('Dynamax (GO)')).rejects.toThrow(
+        /503 Error \(blocked by Cloudflare: challenge\)$/
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('names a Cloudflare block when the response is mitigated', async () => {
@@ -1135,11 +1217,11 @@ describe('fetchWikitext', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    it("doesn't retry errors that aren't a Cloudflare block", async () => {
+    it("doesn't send errors that aren't a Cloudflare block to FlareSolverr", async () => {
       vi.stubEnv('FLARESOLVERR_ENABLED', 'true');
-      const fetchMock = stubFetch({ ok: false, status: 503, body: {} });
+      const fetchMock = stubFetch({ ok: false, status: 404, body: {} });
 
-      await expect(fetchWikitext('Dynamax (GO)')).rejects.toThrow(/503 Error$/);
+      await expect(fetchWikitext('Dynamax (GO)')).rejects.toThrow(/404 Error$/);
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });

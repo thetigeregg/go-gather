@@ -31,6 +31,10 @@ const BULBAPEDIA_API_URL = 'https://bulbapedia.bulbagarden.net/w/api.php';
 const USER_AGENT =
   'go-gather-catalog-sync/1.0 (personal non-commercial Pokemon GO tracker; fetches once per day)';
 const REQUEST_TIMEOUT_MS = 30_000;
+/** Waits before each retry of a gateway error (502/503/504), which
+ * Bulbapedia returns during brief outages. Its length is the retry count. */
+const GATEWAY_RETRY_DELAYS_MS = [10_000, 30_000];
+const GATEWAY_ERROR_STATUSES = new Set([502, 503, 504]);
 const DEFAULT_FLARESOLVERR_URL = 'http://flaresolverr:8191';
 const FLARESOLVERR_TIMEOUT_MS = 60_000;
 const HTML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', nbsp: ' ' };
@@ -958,10 +962,27 @@ interface FlareSolverrResponse {
 class CloudflareBlockError extends Error {}
 
 async function fetchDirect(url: URL, page: string): Promise<WikitextResponse> {
-  const response = await fetch(url, {
-    headers: { 'User-Agent': USER_AGENT },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
+  let response: Response;
+  for (let attempt = 0; ; attempt++) {
+    response = await fetch(url, {
+      headers: { 'User-Agent': USER_AGENT },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    // A Cloudflare block won't clear in seconds, so it goes straight to the
+    // caller (and the FlareSolverr fallback) instead of being retried.
+    if (
+      attempt >= GATEWAY_RETRY_DELAYS_MS.length ||
+      !GATEWAY_ERROR_STATUSES.has(response.status) ||
+      response.headers.get('cf-mitigated')
+    ) {
+      break;
+    }
+    const delay = GATEWAY_RETRY_DELAYS_MS[attempt];
+    console.log(
+      `Bulbapedia: "${page}" returned ${String(response.status)}, retrying in ${String(delay / 1000)}s.`
+    );
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
   if (!response.ok) {
     const failure = `Bulbapedia: failed to fetch "${page}": ${String(response.status)} ${response.statusText}`;
     // Cloudflare in front of Bulbapedia marks its bot-protection responses
