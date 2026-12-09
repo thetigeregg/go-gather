@@ -56,6 +56,8 @@ npm run sync:ios:prod
 
 See `.env.example` for the env vars these read (`IOS_LAN_HOST`, `IOS_BACKEND_ORIGIN_LOCAL`, `IOS_BACKEND_ORIGIN_PROD`).
 
+Run `npm run sync:ios:local` (or at least `npx cap sync ios`) after every `npm install` / `npm ci`, before opening Xcode. Under Capacitor 9 the app resolves Capacitor from the local `ios/App/CapApp-SPM/symlinks/capacitor-ios` package, and the plugins still on 8.x (`@capacitor-community/sqlite`, `@capacitor-firebase/messaging`, `@capawesome/capacitor-file-picker`, `@capawesome/capacitor-live-update`) only point at it after `cap sync` rewrites their `Package.swift` inside `node_modules`. A fresh install restores their published manifests, and Xcode's package resolution fails until you sync. CI and fastlane already sync before building. This goes away once those plugins ship Capacitor 9 releases.
+
 `npm run prebuild:ios*` also bootstraps `ios/App/App/Firebase/GoogleService-Info.plist` (needed for calendar-event push notifications) from `~/.config/go-gather/ios/GoogleService-Info.plist` — download it from the Firebase Console once and place it there (override the source path with `IOS_FIREBASE_PROD_PLIST_PATH`, see `.env.example`). Missing it only logs a warning; the rest of the build still succeeds, but push notifications won't work on that build. The server side needs a Firebase service-account JSON file dropped in — see `docs/nas-deployment.md`'s "Push notifications" section.
 
 For the full history of how the native shell, signing, CI, and OTA live-update pipeline were built:
