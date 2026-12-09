@@ -53,11 +53,11 @@ test('orderMergedPlistKeys follows canonical Info.plist key order', () => {
   const ordered = orderMergedPlistKeys({
     UIViewControllerBasedStatusBarAppearance: true,
     CFBundleDisplayName: 'GO Gather Dev',
-    CAPACITOR_DEBUG: '$(CAPACITOR_DEBUG)',
+    CFBundleDevelopmentRegion: 'en',
   });
 
   assert.deepEqual(Object.keys(ordered), [
-    'CAPACITOR_DEBUG',
+    'CFBundleDevelopmentRegion',
     'CFBundleDisplayName',
     'UIViewControllerBasedStatusBarAppearance',
   ]);
@@ -77,12 +77,17 @@ test('mergeInfoPlistVariant merges shared and overlay plists from repo', () => {
     merged.NSLocalNetworkUsageDescription,
     'GO Gather needs access to your local network to connect to the development server on your computer.'
   );
-  assert.equal(merged.CAPACITOR_DEBUG, '$(CAPACITOR_DEBUG)');
+  // Capacitor 9 reads the DEBUG compilation condition and boots from SwiftUI,
+  // so neither the CAPACITOR_DEBUG key nor a main storyboard may come back.
+  assert.equal('CAPACITOR_DEBUG' in merged, false);
+  assert.equal('UIMainStoryboardFile' in merged, false);
 });
 
-test('mergeInfoPlistVariant keeps the UIScene manifest in both variants', () => {
+test('mergeInfoPlistVariant keeps the SwiftUI scene manifest in both variants', () => {
   // The iOS 27 SDK refuses to launch apps without a scene manifest, so both the
-  // dev and prod builds must carry it through the shared plist.
+  // dev and prod builds must carry it through the shared plist. Under Capacitor 9
+  // the SwiftUI App struct owns the scene, so the manifest must not name a
+  // storyboard or scene configuration (AppDelegate supplies SceneDelegate).
   const repoRoot = process.cwd();
 
   for (const variant of ['dev', 'prod']) {
@@ -92,18 +97,7 @@ test('mergeInfoPlistVariant keeps the UIScene manifest in both variants', () => 
     });
     const manifest = merged.UIApplicationSceneManifest;
 
-    assert.equal(manifest?.UIApplicationSupportsMultipleScenes, false, variant);
-    assert.deepEqual(
-      manifest?.UISceneConfigurations?.UIWindowSceneSessionRoleApplication,
-      [
-        {
-          UISceneConfigurationName: 'Default Configuration',
-          UISceneDelegateClassName: '$(PRODUCT_MODULE_NAME).SceneDelegate',
-          UISceneStoryboardFile: 'Main',
-        },
-      ],
-      variant
-    );
+    assert.deepEqual(manifest, { UIApplicationSupportsMultipleScenes: false }, variant);
 
     const keys = Object.keys(merged);
     assert.ok(
