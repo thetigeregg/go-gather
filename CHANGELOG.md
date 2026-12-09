@@ -457,3 +457,7 @@
 ## v0.32.6 - 2026-12-04
 
 - 1e4452d fix(sync): retry Bulbapedia 502/503/504 before failing (#151)
+
+## v0.32.7 - 2026-12-09
+
+- 268981d build(ios): upgrade to Capacitor 9 (#155)
