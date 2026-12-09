@@ -461,3 +461,7 @@
 ## v0.32.7 - 2026-12-09
 
 - 268981d build(ios): upgrade to Capacitor 9 (#155)
+
+## v0.32.8 - 2026-12-09
+
+- 648613a fix(ios): stop tracking the Capacitor SPM symlink (#156)
