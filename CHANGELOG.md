@@ -465,3 +465,7 @@
 ## v0.32.8 - 2026-12-09
 
 - 648613a fix(ios): stop tracking the Capacitor SPM symlink (#156)
+
+## v0.32.9 - 2026-12-10
+
+- 8135817 fix(sync): rerun catalog sync early after a failed run (#157)
