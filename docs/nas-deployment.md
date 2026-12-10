@@ -44,6 +44,7 @@ Env vars (all optional, shown with their defaults):
 - `NAS_DATA_ROOT` (default `./nas-data`) — absolute host path recommended for real deployments, e.g. `/volume1/docker/go-gather`
 - `TZ` (default `Europe/Zurich`)
 - `SYNC_CATALOG_INTERVAL_HOURS` (default `24`), `SYNC_CALENDAR_EVENTS_INTERVAL_HOURS` (default `6`), `SYNC_SEASON_INTERVAL_HOURS` (default `6`), `SYNC_POKEMON_STATS_INTERVAL_HOURS` (default `24`) — see section 4
+- `SYNC_CATALOG_RETRY_HOURS` (default `2`) — after a catalog sync that fails or leaves a Bulbapedia dataset failing or stale, run it again this many hours later instead of waiting out `SYNC_CATALOG_INTERVAL_HOURS`. The wait doubles after each failed follow-up (2h, 4h, 8h, …) until a run is healthy, and a follow-up is skipped when it would land within one wait of the next scheduled run, so a lasting failure adds at most a few runs a day
 - `BACKUP_AFTER_N_MODIFICATIONS` (default `0`, disabled) — see "Automatic backups" below
 - `SECRETS_HOST_DIR` (default `./nas-secrets`) — see section 1
 - `NOTIFICATION_CHECK_INTERVAL_MINUTES` (default `2`) — how often the server checks for due calendar-event push notifications
@@ -52,7 +53,7 @@ Env vars (all optional, shown with their defaults):
 
 ## 4. First-time data bootstrap
 
-The database and image cache start empty. The server syncs all four data feeds (Pokémon catalog, calendar events, season, Pokémon stats) automatically once at startup and then again on its own recurring interval per feed (`scheduled-sync.ts`) — so a fresh container populates itself within moments of first starting, no manual step required.
+The database and image cache start empty. The server syncs all four data feeds (Pokémon catalog, calendar events, season, Pokémon stats) automatically once at startup and then again on its own recurring interval per feed (`scheduled-sync.ts`), with early follow-ups after a failed catalog sync (`SYNC_CATALOG_RETRY_HOURS`) — so a fresh container populates itself within moments of first starting, no manual step required.
 
 **Option A — copy existing data** (recommended, avoids re-hitting PokeAPI for the catalog's sprite backfill): copy your Mac's already-populated `server/data/` directory (contains the full catalog DB + ~3,600 cached sprites) into `${NAS_DATA_ROOT}/server-data` before first starting the container.
 
@@ -107,6 +108,7 @@ Cloudflare can block the sync's requests to Bulbapedia with a challenge (`403 Fo
 FlareSolverr runs as its own stack, which creates the `flarenet` network that `docker-compose.yml` joins. Keep its port off the LAN, since anyone who can reach it can browse the web from the NAS.
 
 - **Turning it on or off:** set `FLARESOLVERR_ENABLED` to `true` or `false` and redeploy the stack, since the container has to be recreated to pick it up. When off, a blocked request fails as described above and the dataset keeps its saved data. The server stays attached to `flarenet` either way.
+- **When a block or FlareSolverr failure clears:** a failed catalog sync runs again after `SYNC_CATALOG_RETRY_HOURS` (default 2), backing off until it succeeds, so there's no need to restart go-gather. To retry sooner, run `docker compose exec server npm run sync`. It runs apart from the server's scheduler, so avoid starting it while a scheduled sync is still running (check the logs for `scheduled sync starting` without a matching completion). If every retry fails with `FlareSolverr failed: …`, restart the FlareSolverr container, since its headless browser can get stuck.
 - **Checking whether it's in use:** a successful fallback looks healthy in Settings. The log line `blocked by Cloudflare, retrying via FlareSolverr` shows the block is still there.
 - **Removing FlareSolverr entirely:** Docker won't remove `flarenet` while the server is attached, so detach go-gather first. Delete the `flarenet` entries from `docker-compose.yml` and redeploy, then delete the FlareSolverr stack. To keep the compose file unchanged instead: stop this stack, delete the FlareSolverr stack, run `docker network create flarenet`, then redeploy this stack so its containers are recreated on the new network.
 
