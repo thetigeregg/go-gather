@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { AVAILABILITY_SOURCES_SCHEMA } from './availability-store';
 import { db } from './db';
 import { sendFcmMulticast } from './fcm';
-import { runJob, startScheduledSync, type ScheduledJob } from './scheduled-sync';
+import { JobScheduler, runJob, startScheduledSync, type ScheduledJob } from './scheduled-sync';
 import { SYNC_HEALTH_SCHEMA } from './sync-health';
 
 vi.mock('./db', async () => {
@@ -31,7 +31,7 @@ function job(overrides: Partial<ScheduledJob> = {}): ScheduledJob {
   return { name: 'catalog', run: () => Promise.resolve(), intervalHours: 24, ...overrides };
 }
 
-function run(scheduledJob: ScheduledJob): Promise<void> {
+function run(scheduledJob: ScheduledJob): Promise<boolean> {
   return runJob(scheduledJob, logger as unknown as FastifyBaseLogger);
 }
 
@@ -148,6 +148,27 @@ describe('runJob', () => {
     expect(logMessages('info')).toEqual(['scheduled sync starting', 'scheduled sync completed']);
   });
 
+  it('resolves to whether the job and its sources are healthy', async () => {
+    await expect(
+      run(job({ checkHealth: () => [{ source: 'availability:species', state: 'ok' }] }))
+    ).resolves.toBe(true);
+    await expect(
+      run(job({ checkHealth: () => [{ source: 'availability:species', state: 'stale' }] }))
+    ).resolves.toBe(false);
+    await expect(run(job({ run: () => Promise.reject(new Error('503')) }))).resolves.toBe(false);
+  });
+
+  it('reports an unhealthy source even when the health update fails', async () => {
+    db.exec('DROP TABLE sync_health');
+    try {
+      await expect(
+        run(job({ checkHealth: () => [{ source: 'availability:species', state: 'failing' }] }))
+      ).resolves.toBe(false);
+    } finally {
+      db.exec(SYNC_HEALTH_SCHEMA);
+    }
+  });
+
   it('logs a health update error without letting it escape', async () => {
     db.exec('DROP TABLE sync_health');
     try {
@@ -158,6 +179,137 @@ describe('runJob', () => {
 
     expect(logMessages('error')).toEqual(['sync health update failed']);
     expect(logMessages('info')).toEqual(['scheduled sync starting', 'scheduled sync completed']);
+  });
+});
+
+describe('JobScheduler', () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  let scheduler: JobScheduler | undefined;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    scheduler?.stop();
+    scheduler = undefined;
+    vi.useRealTimers();
+  });
+
+  /** A job whose runs come back healthy or not in the order given, then
+   * healthy. */
+  function jobWithResults(results: boolean[], overrides: Partial<ScheduledJob> = {}) {
+    const runSpy = vi.fn(() => Promise.resolve());
+    let call = 0;
+    const scheduledJob = job({
+      run: runSpy,
+      retryAfterHours: 2,
+      checkHealth: () => [
+        { source: 'availability:species', state: (results[call++] ?? true) ? 'ok' : 'failing' },
+      ],
+      ...overrides,
+    });
+    scheduler = new JobScheduler(scheduledJob, logger as unknown as FastifyBaseLogger);
+    return { scheduler, runSpy };
+  }
+
+  it('runs again after retryAfterHours until a run comes back healthy', async () => {
+    const { scheduler, runSpy } = jobWithResults([false, false, true]);
+    scheduler.start();
+    await scheduler.run();
+    expect(runSpy).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(2 * HOUR_MS - 1);
+    expect(runSpy).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(runSpy).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2 * HOUR_MS);
+    expect(runSpy).toHaveBeenCalledTimes(3);
+
+    // Healthy now: nothing until the regular interval.
+    await vi.advanceTimersByTimeAsync(24 * HOUR_MS - 4 * HOUR_MS - 1);
+    expect(runSpy).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(runSpy).toHaveBeenCalledTimes(4);
+    expect(logMessages('info')).toContain('scheduled sync unhealthy, running again early');
+  });
+
+  it('runs again after a failed job, not only after an unhealthy source', async () => {
+    const runSpy = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error('pokemon-go-api 503'))
+      .mockResolvedValue(undefined);
+    scheduler = new JobScheduler(
+      job({ run: runSpy, retryAfterHours: 2 }),
+      logger as unknown as FastifyBaseLogger
+    );
+    scheduler.start();
+    await scheduler.run();
+
+    await vi.advanceTimersByTimeAsync(2 * HOUR_MS);
+    expect(runSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips the follow-up when the next scheduled run is due sooner', async () => {
+    const { scheduler, runSpy } = jobWithResults([false], { intervalHours: 3 });
+    scheduler.start();
+    await vi.advanceTimersByTimeAsync(2 * HOUR_MS);
+    await scheduler.run();
+
+    await vi.advanceTimersByTimeAsync(1 * HOUR_MS);
+    // Only the interval run, not a follow-up on top of it.
+    expect(runSpy).toHaveBeenCalledTimes(2);
+    expect(logMessages('info')).not.toContain('scheduled sync unhealthy, running again early');
+  });
+
+  it('cancels a pending follow-up when a scheduled run comes first', async () => {
+    const { scheduler, runSpy } = jobWithResults([false], { intervalHours: 3 });
+    scheduler.start();
+    await scheduler.run();
+    // A manual run in the meantime that comes back healthy.
+    await vi.advanceTimersByTimeAsync(1 * HOUR_MS);
+    await scheduler.run();
+    expect(runSpy).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(1 * HOUR_MS);
+    expect(runSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('never runs early for a job without retryAfterHours', async () => {
+    const { scheduler, runSpy } = jobWithResults([false], { retryAfterHours: undefined });
+    scheduler.start();
+    await scheduler.run();
+
+    await vi.advanceTimersByTimeAsync(24 * HOUR_MS - 1);
+    expect(runSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips a run while the previous one is still going', async () => {
+    let finish: () => void = () => undefined;
+    const runSpy = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+    );
+    scheduler = new JobScheduler(job({ run: runSpy }), logger as unknown as FastifyBaseLogger);
+    const first = scheduler.run();
+    await scheduler.run();
+    finish();
+    await first;
+
+    expect(runSpy).toHaveBeenCalledTimes(1);
+    expect(logMessages('warn')).toContain('scheduled sync skipped, previous run still going');
+  });
+
+  it('drops a pending follow-up when stopped', async () => {
+    const { scheduler, runSpy } = jobWithResults([false]);
+    scheduler.start();
+    await scheduler.run();
+    scheduler.stop();
+
+    await vi.advanceTimersByTimeAsync(24 * HOUR_MS);
+    expect(runSpy).toHaveBeenCalledTimes(1);
   });
 });
 

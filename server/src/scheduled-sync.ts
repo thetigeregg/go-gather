@@ -23,6 +23,13 @@ export interface ScheduledJob {
   name: string;
   run: () => Promise<void>;
   intervalHours: number;
+  /** When set, a run that fails or leaves one of its sources unhealthy is
+   * followed by another run this many hours later, instead of waiting out
+   * the full interval — upstream blocks and outages (e.g. Bulbapedia's
+   * Cloudflare challenge) usually lift within hours. Follow-ups repeat until
+   * a run comes back healthy, and are skipped when the next scheduled run is
+   * due sooner anyway. */
+  retryAfterHours?: number;
   /** Health of the sources the job updates beyond itself — checked after
    * every run, even a failed one, since some may have updated first. */
   checkHealth?: () => HealthCheck[];
@@ -60,6 +67,7 @@ function buildJobs(): ScheduledJob[] {
       name: 'catalog',
       run: syncCatalog,
       intervalHours: readPositiveIntegerEnv('SYNC_CATALOG_INTERVAL_HOURS', 24),
+      retryAfterHours: readPositiveIntegerEnv('SYNC_CATALOG_RETRY_HOURS', 2),
       // The catalog sync records Bulbapedia failures per dataset and carries
       // on with the saved data, so they never fail the job itself.
       checkHealth: () => availabilityStatus(db).map(availabilityHealth),
@@ -70,9 +78,10 @@ function buildJobs(): ScheduledJob[] {
 /**
  * Runs one job, then records its health and that of the sources it updates
  * (see sync-health.ts). A run that succeeded while one of those sources
- * failed logs at `warn`, so it can't pass for a clean run.
+ * failed logs at `warn`, so it can't pass for a clean run. Resolves to
+ * whether the job and every source it checks came back `ok`.
  */
-export async function runJob(job: ScheduledJob, logger: FastifyBaseLogger): Promise<void> {
+export async function runJob(job: ScheduledJob, logger: FastifyBaseLogger): Promise<boolean> {
   const startedAt = Date.now();
   logger.info({ job: job.name }, 'scheduled sync starting');
   const source = `job:${job.name}`;
@@ -112,7 +121,7 @@ export async function runJob(job: ScheduledJob, logger: FastifyBaseLogger): Prom
   }
 
   if (jobHealth.state !== 'ok') {
-    return;
+    return false;
   }
   if (unhealthy.length > 0) {
     logger.warn(
@@ -122,6 +131,9 @@ export async function runJob(job: ScheduledJob, logger: FastifyBaseLogger): Prom
   } else {
     logger.info({ job: job.name, durationMs }, 'scheduled sync completed');
   }
+  // Judged from the checks themselves, so a failed health update can't
+  // hide an unhealthy source from the follow-up run.
+  return checks.every((check) => check.state === 'ok');
 }
 
 /**
@@ -134,25 +146,93 @@ export async function runJob(job: ScheduledJob, logger: FastifyBaseLogger): Prom
  */
 export function startScheduledSync(logger: FastifyBaseLogger): () => void {
   const jobs = buildJobs();
+  const schedulers = jobs.map((job) => new JobScheduler(job, logger));
 
   // Sequential at startup — avoids hammering multiple external hosts at once
   // the moment the container comes up. Fired without awaiting here so it
   // never delays app.listen().
   void (async () => {
-    for (const job of jobs) {
-      await runJob(job, logger);
+    for (const scheduler of schedulers) {
+      await scheduler.run();
     }
   })();
 
-  const timers = jobs.map((job) =>
-    setInterval(() => {
-      void runJob(job, logger);
-    }, job.intervalHours * HOUR_MS)
-  );
+  for (const scheduler of schedulers) {
+    scheduler.start();
+  }
 
   return function stopScheduledSync(): void {
-    for (const timer of timers) {
-      clearInterval(timer);
+    for (const scheduler of schedulers) {
+      scheduler.stop();
     }
   };
+}
+
+/**
+ * One job's recurring runs, plus the follow-up run after an unhealthy one
+ * (see `ScheduledJob.retryAfterHours`). Runs never overlap: a run due while
+ * the previous one is still going is skipped.
+ */
+export class JobScheduler {
+  private interval: ReturnType<typeof setInterval> | undefined;
+  private retry: ReturnType<typeof setTimeout> | undefined;
+  private nextScheduledAt = Number.POSITIVE_INFINITY;
+  private running = false;
+  private stopped = false;
+
+  constructor(
+    private readonly job: ScheduledJob,
+    private readonly logger: FastifyBaseLogger
+  ) {}
+
+  start(): void {
+    const intervalMs = this.job.intervalHours * HOUR_MS;
+    this.nextScheduledAt = Date.now() + intervalMs;
+    this.interval = setInterval(() => {
+      this.nextScheduledAt = Date.now() + intervalMs;
+      void this.run();
+    }, intervalMs);
+  }
+
+  stop(): void {
+    this.stopped = true;
+    clearInterval(this.interval);
+    clearTimeout(this.retry);
+  }
+
+  async run(): Promise<void> {
+    if (this.running) {
+      this.logger.warn({ job: this.job.name }, 'scheduled sync skipped, previous run still going');
+      return;
+    }
+    this.running = true;
+    clearTimeout(this.retry);
+    this.retry = undefined;
+    let healthy: boolean;
+    try {
+      healthy = await runJob(this.job, this.logger);
+    } finally {
+      this.running = false;
+    }
+    if (!healthy) {
+      this.scheduleRetry();
+    }
+  }
+
+  private scheduleRetry(): void {
+    if (this.stopped || this.job.retryAfterHours === undefined) {
+      return;
+    }
+    const delayMs = this.job.retryAfterHours * HOUR_MS;
+    if (Date.now() + delayMs >= this.nextScheduledAt) {
+      return;
+    }
+    this.logger.info(
+      { job: this.job.name, retryAfterHours: this.job.retryAfterHours },
+      'scheduled sync unhealthy, running again early'
+    );
+    this.retry = setTimeout(() => {
+      void this.run();
+    }, delayMs);
+  }
 }

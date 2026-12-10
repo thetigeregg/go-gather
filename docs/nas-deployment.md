@@ -44,6 +44,7 @@ Env vars (all optional, shown with their defaults):
 - `NAS_DATA_ROOT` (default `./nas-data`) — absolute host path recommended for real deployments, e.g. `/volume1/docker/go-gather`
 - `TZ` (default `Europe/Zurich`)
 - `SYNC_CATALOG_INTERVAL_HOURS` (default `24`), `SYNC_CALENDAR_EVENTS_INTERVAL_HOURS` (default `6`), `SYNC_SEASON_INTERVAL_HOURS` (default `6`), `SYNC_POKEMON_STATS_INTERVAL_HOURS` (default `24`) — see section 4
+- `SYNC_CATALOG_RETRY_HOURS` (default `2`) — after a catalog sync that fails or leaves a Bulbapedia dataset failing or stale, run it again this many hours later instead of waiting out `SYNC_CATALOG_INTERVAL_HOURS`; repeats until a run is healthy, and is skipped when the next scheduled run is due sooner
 - `BACKUP_AFTER_N_MODIFICATIONS` (default `0`, disabled) — see "Automatic backups" below
 - `SECRETS_HOST_DIR` (default `./nas-secrets`) — see section 1
 - `NOTIFICATION_CHECK_INTERVAL_MINUTES` (default `2`) — how often the server checks for due calendar-event push notifications
@@ -107,6 +108,7 @@ Cloudflare can block the sync's requests to Bulbapedia with a challenge (`403 Fo
 FlareSolverr runs as its own stack, which creates the `flarenet` network that `docker-compose.yml` joins. Keep its port off the LAN, since anyone who can reach it can browse the web from the NAS.
 
 - **Turning it on or off:** set `FLARESOLVERR_ENABLED` to `true` or `false` and redeploy the stack, since the container has to be recreated to pick it up. When off, a blocked request fails as described above and the dataset keeps its saved data. The server stays attached to `flarenet` either way.
+- **When a block or FlareSolverr failure clears:** a failed catalog sync runs again after `SYNC_CATALOG_RETRY_HOURS` (default 2), and keeps doing so until it succeeds, so there's no need to restart go-gather. To retry sooner, run `docker compose exec server npm run sync`. If every retry fails with `FlareSolverr failed: …`, restart the FlareSolverr container, since its headless browser can get stuck.
 - **Checking whether it's in use:** a successful fallback looks healthy in Settings. The log line `blocked by Cloudflare, retrying via FlareSolverr` shows the block is still there.
 - **Removing FlareSolverr entirely:** Docker won't remove `flarenet` while the server is attached, so detach go-gather first. Delete the `flarenet` entries from `docker-compose.yml` and redeploy, then delete the FlareSolverr stack. To keep the compose file unchanged instead: stop this stack, delete the FlareSolverr stack, run `docker network create flarenet`, then redeploy this stack so its containers are recreated on the new network.
 
