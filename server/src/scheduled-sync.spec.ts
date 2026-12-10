@@ -158,6 +158,18 @@ describe('runJob', () => {
     await expect(run(job({ run: () => Promise.reject(new Error('503')) }))).resolves.toBe(false);
   });
 
+  it('counts a health check that throws as unhealthy', async () => {
+    await expect(
+      run(
+        job({
+          checkHealth: () => {
+            throw new Error('database locked');
+          },
+        })
+      )
+    ).resolves.toBe(false);
+  });
+
   it('reports an unhealthy source even when the health update fails', async () => {
     db.exec('DROP TABLE sync_health');
     try {
@@ -223,15 +235,35 @@ describe('JobScheduler', () => {
     expect(runSpy).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(runSpy).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(2 * HOUR_MS);
+    // The wait doubles after an unhealthy follow-up.
+    await vi.advanceTimersByTimeAsync(4 * HOUR_MS - 1);
+    expect(runSpy).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
     expect(runSpy).toHaveBeenCalledTimes(3);
 
     // Healthy now: nothing until the regular interval.
-    await vi.advanceTimersByTimeAsync(24 * HOUR_MS - 4 * HOUR_MS - 1);
+    await vi.advanceTimersByTimeAsync(24 * HOUR_MS - 6 * HOUR_MS - 1);
     expect(runSpy).toHaveBeenCalledTimes(3);
     await vi.advanceTimersByTimeAsync(1);
     expect(runSpy).toHaveBeenCalledTimes(4);
     expect(logMessages('info')).toContain('scheduled sync unhealthy, running again early');
+  });
+
+  it('backs off a lasting failure, then starts over after the scheduled run', async () => {
+    const { scheduler, runSpy } = jobWithResults(Array<boolean>(10).fill(false));
+    const runHours: number[] = [];
+    runSpy.mockImplementation(() => {
+      runHours.push(Date.now() / HOUR_MS);
+      return Promise.resolve();
+    });
+    const startHour = Date.now() / HOUR_MS;
+    scheduler.start();
+    await scheduler.run();
+
+    await vi.advanceTimersByTimeAsync(26 * HOUR_MS);
+    // 2h, 4h, 8h; a 16h wait would land within 16h of the 24h run, so it's
+    // skipped; the scheduled run's failure starts over at 2h.
+    expect(runHours.map((hour) => hour - startHour)).toEqual([0, 2, 6, 14, 24, 26]);
   });
 
   it('runs again after a failed job, not only after an unhealthy source', async () => {
@@ -262,8 +294,8 @@ describe('JobScheduler', () => {
     expect(logMessages('info')).not.toContain('scheduled sync unhealthy, running again early');
   });
 
-  it('cancels a pending follow-up when a scheduled run comes first', async () => {
-    const { scheduler, runSpy } = jobWithResults([false], { intervalHours: 3 });
+  it('replaces a pending follow-up with a run started in the meantime', async () => {
+    const { scheduler, runSpy } = jobWithResults([false]);
     scheduler.start();
     await scheduler.run();
     // A manual run in the meantime that comes back healthy.
@@ -284,22 +316,22 @@ describe('JobScheduler', () => {
     expect(runSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('skips a run while the previous one is still going', async () => {
-    let finish: () => void = () => undefined;
-    const runSpy = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve;
-        })
-    );
-    scheduler = new JobScheduler(job({ run: runSpy }), logger as unknown as FastifyBaseLogger);
-    const first = scheduler.run();
+  it('starts runs despite a hung one, but skips a follow-up while one is going', async () => {
+    const { scheduler, runSpy } = jobWithResults([false, false]);
+    // The first run never settles; the second comes back unhealthy.
+    runSpy.mockImplementationOnce(() => new Promise<void>(() => undefined));
+    scheduler.start();
+    void scheduler.run();
     await scheduler.run();
-    finish();
-    await first;
+    expect(runSpy).toHaveBeenCalledTimes(2);
 
-    expect(runSpy).toHaveBeenCalledTimes(1);
-    expect(logMessages('warn')).toContain('scheduled sync skipped, previous run still going');
+    await vi.advanceTimersByTimeAsync(2 * HOUR_MS);
+    expect(runSpy).toHaveBeenCalledTimes(2);
+    expect(logMessages('warn')).toContain('follow-up sync skipped, a run is still going');
+
+    // The regular interval still runs.
+    await vi.advanceTimersByTimeAsync(22 * HOUR_MS);
+    expect(runSpy).toHaveBeenCalledTimes(3);
   });
 
   it('drops a pending follow-up when stopped', async () => {

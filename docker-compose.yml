@@ -23,7 +23,7 @@ services:
       # override the defaults.
       # SYNC_CATALOG_INTERVAL_HOURS: ${SYNC_CATALOG_INTERVAL_HOURS:-24}
       # Hours before the catalog sync runs again after a run where Bulbapedia
-      # (or the sync itself) failed, until one succeeds.
+      # (or the sync itself) failed; doubles after each failed follow-up.
       # SYNC_CATALOG_RETRY_HOURS: ${SYNC_CATALOG_RETRY_HOURS:-2}
       # SYNC_CALENDAR_EVENTS_INTERVAL_HOURS: ${SYNC_CALENDAR_EVENTS_INTERVAL_HOURS:-6}
       # SYNC_SEASON_INTERVAL_HOURS: ${SYNC_SEASON_INTERVAL_HOURS:-6}
