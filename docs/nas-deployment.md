@@ -26,7 +26,7 @@ Both images are **amd64-only**. This is fine for a Synology DS920+ (Intel Celero
 
 ## 3. Deploy
 
-`docker-compose.yml` joins an external Docker network, `flarenet`, which must exist or the deploy fails, even with the FlareSolverr fallback off. Deploy the FlareSolverr stack first (see "FlareSolverr fallback" below), or if you don't use it, run `docker network create flarenet` once.
+`docker-compose.yml` joins an external Docker network, `flarenet`, which must exist or the deploy fails, even with the solver proxy fallback off. Deploy the solver proxy stack first (see "Solver proxy fallback" below), or if you don't use it, run `docker network create flarenet` once.
 
 Use `docker-compose.yml` from the repo root — either upload/point Portainer at it, or run directly on the NAS:
 
@@ -49,7 +49,7 @@ Env vars (all optional, shown with their defaults):
 - `SECRETS_HOST_DIR` (default `./nas-secrets`) — see section 1
 - `NOTIFICATION_CHECK_INTERVAL_MINUTES` (default `2`) — how often the server checks for due calendar-event push notifications
 - `NOTIFICATION_MULTI_DAY_MAX_SPAN_DAYS` (default `4`) — longest multi-day event, in local days (a final partial day that ends before the event's daily start doesn't count), that also gets a reminder on each day after its first (when "Remind me each day of short multi-day events" is on in the app's Settings); longer events only get the start-day notification
-- `FLARESOLVERR_ENABLED` (default `false`), `FLARESOLVERR_URL` (default `http://flaresolverr:8191`) — see "Release data from Bulbapedia" below
+- `SOLVER_PROXY_ENABLED` (default `false`), `SOLVER_PROXY_URL` (default `http://flaresolverr:8191`) — see "Release data from Bulbapedia" below. The older `FLARESOLVERR_ENABLED` / `FLARESOLVERR_URL` names still work as fallbacks
 
 ## 4. First-time data bootstrap
 
@@ -101,16 +101,16 @@ Host copies seeded before the `NECROZMA_ULTRA` entry was added to `regionFormNam
 
 Bulbapedia content is licensed [CC BY-NC-SA 2.5](https://creativecommons.org/licenses/by-nc-sa/2.5/).
 
-#### FlareSolverr fallback
+#### Solver proxy fallback
 
-Cloudflare can block the sync's requests to Bulbapedia with a challenge (`403 Forbidden (blocked by Cloudflare: challenge)` in the logs and Settings). With `FLARESOLVERR_ENABLED=true`, a blocked request is retried through a [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) container, which loads the page in a headless browser. Every request still tries Bulbapedia directly first, so the fallback stops being used by itself once a block lifts. This works around Bulbapedia's bot protection, and requests through it identify as Chrome rather than as this app, so it could get the NAS's IP banned.
+Cloudflare can block the sync's requests to Bulbapedia with a challenge (`403 Forbidden (blocked by Cloudflare: challenge)` in the logs and Settings). With `SOLVER_PROXY_ENABLED=true`, a blocked request is retried through a challenge-solving proxy that speaks the FlareSolverr `/v1` API, such as [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) or [Byparr](https://github.com/ThePhaseless/Byparr), which loads the page in a headless browser. Point `SOLVER_PROXY_URL` at whichever you run (e.g. `http://byparr:8191`); it defaults to `http://flaresolverr:8191`. Every request still tries Bulbapedia directly first, so the fallback stops being used by itself once a block lifts. This works around Bulbapedia's bot protection, and requests through it identify as Chrome rather than as this app, so it could get the NAS's IP banned.
 
-FlareSolverr runs as its own stack, which creates the `flarenet` network that `docker-compose.yml` joins. Keep its port off the LAN, since anyone who can reach it can browse the web from the NAS.
+The proxy runs as its own stack, which creates the `flarenet` network that `docker-compose.yml` joins. Keep its port off the LAN, since anyone who can reach it can browse the web from the NAS.
 
-- **Turning it on or off:** set `FLARESOLVERR_ENABLED` to `true` or `false` and redeploy the stack, since the container has to be recreated to pick it up. When off, a blocked request fails as described above and the dataset keeps its saved data. The server stays attached to `flarenet` either way.
-- **When a block or FlareSolverr failure clears:** a failed catalog sync runs again after `SYNC_CATALOG_RETRY_HOURS` (default 2), backing off until it succeeds, so there's no need to restart go-gather. To retry sooner, run `docker compose exec server npm run sync`. It runs apart from the server's scheduler, so avoid starting it while a scheduled sync is still running (check the logs for `scheduled sync starting` without a matching completion). If every retry fails with `FlareSolverr failed: …`, restart the FlareSolverr container, since its headless browser can get stuck.
-- **Checking whether it's in use:** a successful fallback looks healthy in Settings. The log line `blocked by Cloudflare, retrying via FlareSolverr` shows the block is still there.
-- **Removing FlareSolverr entirely:** Docker won't remove `flarenet` while the server is attached, so detach go-gather first. Delete the `flarenet` entries from `docker-compose.yml` and redeploy, then delete the FlareSolverr stack. To keep the compose file unchanged instead: stop this stack, delete the FlareSolverr stack, run `docker network create flarenet`, then redeploy this stack so its containers are recreated on the new network.
+- **Turning it on or off:** set `SOLVER_PROXY_ENABLED` to `true` or `false` and redeploy the stack, since the container has to be recreated to pick it up. When off, a blocked request fails as described above and the dataset keeps its saved data. The server stays attached to `flarenet` either way.
+- **When a block or solver proxy failure clears:** a failed catalog sync runs again after `SYNC_CATALOG_RETRY_HOURS` (default 2), backing off until it succeeds, so there's no need to restart go-gather. To retry sooner, run `docker compose exec server npm run sync`. It runs apart from the server's scheduler, so avoid starting it while a scheduled sync is still running (check the logs for `scheduled sync starting` without a matching completion). If every retry fails with `solver proxy failed: …`, restart the proxy container, since its headless browser can get stuck.
+- **Checking whether it's in use:** a successful fallback looks healthy in Settings. The log line `blocked by Cloudflare, retrying via the solver proxy` shows the block is still there.
+- **Removing the solver proxy entirely:** Docker won't remove `flarenet` while the server is attached, so detach go-gather first. Delete the `flarenet` entries from `docker-compose.yml` and redeploy, then delete the proxy stack. To keep the compose file unchanged instead: stop this stack, delete the proxy stack, run `docker network create flarenet`, then redeploy this stack so its containers are recreated on the new network.
 
 ### Push notifications
 
