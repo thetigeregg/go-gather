@@ -1190,17 +1190,17 @@ describe('fetchWikitext', () => {
     await expect(fetchWikitext('Dynamax (GO)')).rejects.toThrow(/doesn't exist/);
   });
 
-  describe('FlareSolverr fallback', () => {
+  describe('solver proxy fallback', () => {
     const BLOCK_MESSAGE =
       'Bulbapedia: failed to fetch "Dynamax (GO)": 403 Error (blocked by Cloudflare: challenge)';
 
-    /** The page Chromium's JSON viewer produces, as seen from FlareSolverr. */
+    /** The page Chromium's JSON viewer produces, as seen from the solver proxy. */
     function viewerPage(escapedJson: string): string {
       return `<html><head><meta charset="utf-8"></head><body><pre>${escapedJson}</pre><div class="json-formatter-container"></div></body></html>`;
     }
 
-    /** Bulbapedia blocks the direct request, then `flareSolverr` answers. */
-    function stubBlockThen(flareSolverr: () => Promise<unknown>) {
+    /** Bulbapedia blocks the direct request, then `proxy` answers. */
+    function stubBlockThen(proxy: () => Promise<unknown>) {
       const fetchMock = vi.fn((input: URL, _init?: RequestInit) =>
         input.origin === 'https://bulbapedia.bulbagarden.net'
           ? Promise.resolve({
@@ -1210,13 +1210,13 @@ describe('fetchWikitext', () => {
               headers: new Headers({ 'cf-mitigated': 'challenge' }),
               json: () => Promise.resolve({}),
             })
-          : flareSolverr()
+          : proxy()
       );
       vi.stubGlobal('fetch', fetchMock);
       return fetchMock;
     }
 
-    function flareSolverrReply(body: unknown, status = 200) {
+    function proxyReply(body: unknown, status = 200) {
       return () =>
         Promise.resolve({
           status,
@@ -1225,7 +1225,7 @@ describe('fetchWikitext', () => {
     }
 
     function solved(page: string) {
-      return flareSolverrReply({
+      return proxyReply({
         status: 'ok',
         message: 'Challenge not detected!',
         solution: { status: 200, response: page },
@@ -1237,7 +1237,7 @@ describe('fetchWikitext', () => {
     });
 
     it('stays direct when the flag is off', async () => {
-      vi.stubEnv('FLARESOLVERR_ENABLED', undefined);
+      vi.stubEnv('SOLVER_PROXY_ENABLED', undefined);
       const fetchMock = stubBlockThen(solved(viewerPage('{}')));
 
       await expect(fetchWikitext('Dynamax (GO)')).rejects.toThrow(new Error(BLOCK_MESSAGE));
@@ -1246,7 +1246,7 @@ describe('fetchWikitext', () => {
     });
 
     it('treats any flag value but "true" as off', async () => {
-      vi.stubEnv('FLARESOLVERR_ENABLED', 'false');
+      vi.stubEnv('SOLVER_PROXY_ENABLED', 'false');
       const fetchMock = stubBlockThen(solved(viewerPage('{}')));
 
       await expect(fetchWikitext('Dynamax (GO)')).rejects.toThrow(new Error(BLOCK_MESSAGE));
@@ -1255,7 +1255,7 @@ describe('fetchWikitext', () => {
     });
 
     it('stays direct when the direct request succeeds', async () => {
-      vi.stubEnv('FLARESOLVERR_ENABLED', 'true');
+      vi.stubEnv('SOLVER_PROXY_ENABLED', 'true');
       const fetchMock = stubFetch({ ok: true, status: 200, body: { parse: { wikitext: 'text' } } });
 
       await expect(fetchWikitext('Dynamax (GO)')).resolves.toBe('text');
@@ -1263,8 +1263,8 @@ describe('fetchWikitext', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    it("doesn't send errors that aren't a Cloudflare block to FlareSolverr", async () => {
-      vi.stubEnv('FLARESOLVERR_ENABLED', 'true');
+    it("doesn't send errors that aren't a Cloudflare block to the solver proxy", async () => {
+      vi.stubEnv('SOLVER_PROXY_ENABLED', 'true');
       const fetchMock = stubFetch({ ok: false, status: 404, body: {} });
 
       await expect(fetchWikitext('Dynamax (GO)')).rejects.toThrow(/404 Error$/);
@@ -1272,8 +1272,8 @@ describe('fetchWikitext', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    it('retries a block through FlareSolverr at its default URL', async () => {
-      vi.stubEnv('FLARESOLVERR_ENABLED', 'true');
+    it('retries a block through the solver proxy at its default URL', async () => {
+      vi.stubEnv('SOLVER_PROXY_ENABLED', 'true');
       const log = vi.spyOn(console, 'log');
       const fetchMock = stubBlockThen(solved(viewerPage('{"parse":{"wikitext":"text"}}')));
 
@@ -1289,13 +1289,13 @@ describe('fetchWikitext', () => {
         maxTimeout: 60_000,
       });
       expect(log).toHaveBeenCalledWith(
-        'Bulbapedia: "Dynamax (GO)" blocked by Cloudflare, retrying via FlareSolverr.'
+        'Bulbapedia: "Dynamax (GO)" blocked by Cloudflare, retrying via the solver proxy.'
       );
     });
 
-    it('uses FLARESOLVERR_URL when set', async () => {
-      vi.stubEnv('FLARESOLVERR_ENABLED', 'true');
-      vi.stubEnv('FLARESOLVERR_URL', 'http://127.0.0.1:9000');
+    it('uses SOLVER_PROXY_URL when set', async () => {
+      vi.stubEnv('SOLVER_PROXY_ENABLED', 'true');
+      vi.stubEnv('SOLVER_PROXY_URL', 'http://127.0.0.1:9000');
       const fetchMock = stubBlockThen(solved(viewerPage('{"parse":{"wikitext":"text"}}')));
 
       await fetchWikitext('Dynamax (GO)');
@@ -1304,8 +1304,8 @@ describe('fetchWikitext', () => {
     });
 
     it('accepts the flag in any case and uses the default for a blank URL', async () => {
-      vi.stubEnv('FLARESOLVERR_ENABLED', ' TRUE ');
-      vi.stubEnv('FLARESOLVERR_URL', '  ');
+      vi.stubEnv('SOLVER_PROXY_ENABLED', ' TRUE ');
+      vi.stubEnv('SOLVER_PROXY_URL', '  ');
       const fetchMock = stubBlockThen(solved(viewerPage('{"parse":{"wikitext":"text"}}')));
 
       await expect(fetchWikitext('Dynamax (GO)')).resolves.toBe('text');
@@ -1314,7 +1314,7 @@ describe('fetchWikitext', () => {
     });
 
     it('decodes the viewer page once, keeping text the wiki itself escaped', async () => {
-      vi.stubEnv('FLARESOLVERR_ENABLED', 'true');
+      vi.stubEnv('SOLVER_PROXY_ENABLED', 'true');
       stubBlockThen(
         solved(
           viewerPage(
@@ -1327,7 +1327,7 @@ describe('fetchWikitext', () => {
     });
 
     it("reports the API's error from inside the viewer page", async () => {
-      vi.stubEnv('FLARESOLVERR_ENABLED', 'true');
+      vi.stubEnv('SOLVER_PROXY_ENABLED', 'true');
       stubBlockThen(
         solved(viewerPage('{"error":{"info":"The page you specified doesn\'t exist."}}'))
       );
@@ -1340,20 +1340,20 @@ describe('fetchWikitext', () => {
     it.each([
       [
         'its own error',
-        flareSolverrReply({ status: 'error', message: 'Error solving the challenge.' }, 500),
+        proxyReply({ status: 'error', message: 'Error solving the challenge.' }, 500),
         'Error solving the challenge.',
       ],
-      ['no solution', flareSolverrReply({ status: 'ok' }), 'no solution returned'],
-      ['an error with no message', flareSolverrReply({ status: 'error' }), 'no solution returned'],
+      ['no solution', proxyReply({ status: 'ok' }), 'no solution returned'],
+      ['an error with no message', proxyReply({ status: 'error' }), 'no solution returned'],
       [
         'a solution with no page',
-        flareSolverrReply({ status: 'ok', solution: {} }),
+        proxyReply({ status: 'ok', solution: {} }),
         'the page it returned has no JSON',
       ],
       [
         'a non-JSON reply, such as the wrong service',
-        flareSolverrReply('<html>Bad Gateway</html>', 502),
-        '502 with a non-JSON reply from http://flaresolverr:8191, check FLARESOLVERR_URL',
+        proxyReply('<html>Bad Gateway</html>', 502),
+        '502 with a non-JSON reply from http://flaresolverr:8191, check SOLVER_PROXY_URL',
       ],
       ['a page with no JSON', solved('<html><body>Just a moment</body></html>'), 'has no JSON'],
       ['invalid JSON', solved(viewerPage('{not json')), 'has invalid JSON'],
@@ -1368,13 +1368,13 @@ describe('fetchWikitext', () => {
         'getaddrinfo ENOTFOUND flaresolverr',
       ],
       ['a timeout', () => Promise.reject(new Error('aborted due to timeout')), 'aborted'],
-    ])('names the block and the reason on %s', async (_label, flareSolverr, reason) => {
-      vi.stubEnv('FLARESOLVERR_ENABLED', 'true');
-      stubBlockThen(flareSolverr);
+    ])('names the block and the reason on %s', async (_label, proxy, reason) => {
+      vi.stubEnv('SOLVER_PROXY_ENABLED', 'true');
+      stubBlockThen(proxy);
 
       const error = await fetchWikitext('Dynamax (GO)').catch((err: unknown) => err as Error);
 
-      expect((error as Error).message).toContain(`${BLOCK_MESSAGE}; FlareSolverr failed: `);
+      expect((error as Error).message).toContain(`${BLOCK_MESSAGE}; solver proxy failed: `);
       expect((error as Error).message).toContain(reason);
     });
   });

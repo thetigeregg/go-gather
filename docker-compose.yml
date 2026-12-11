@@ -43,11 +43,13 @@ services:
       # Longest multi-day event (local days) that also gets a
       # reminder on each later day, when enabled in the app's Settings.
       # NOTIFICATION_MULTI_DAY_MAX_SPAN_DAYS: ${NOTIFICATION_MULTI_DAY_MAX_SPAN_DAYS:-4}
-      # Retry Bulbapedia requests Cloudflare blocks through FlareSolverr. Off
-      # unless "true"; the URL defaults to http://flaresolverr:8191. See
+      # Retry Bulbapedia requests Cloudflare blocks through a challenge-solving
+      # proxy with the FlareSolverr API (FlareSolverr, Byparr). Off unless
+      # "true"; the URL defaults to http://flaresolverr:8191. The legacy
+      # FLARESOLVERR_* names still work as fallbacks. See
       # docs/nas-deployment.md, "Release data from Bulbapedia".
-      FLARESOLVERR_ENABLED: ${FLARESOLVERR_ENABLED:-false}
-      FLARESOLVERR_URL: ${FLARESOLVERR_URL:-}
+      SOLVER_PROXY_ENABLED: ${SOLVER_PROXY_ENABLED:-${FLARESOLVERR_ENABLED:-false}}
+      SOLVER_PROXY_URL: ${SOLVER_PROXY_URL:-${FLARESOLVERR_URL:-}}
     networks:
       - default
       - flarenet
@@ -76,7 +78,7 @@ services:
       TZ: ${TZ:-Europe/Zurich}
 
 networks:
-  # Created by the separate FlareSolverr stack, which must exist first (even
-  # with FLARESOLVERR_ENABLED off) or this stack fails to deploy.
+  # Created by the separate solver proxy stack, which must exist first (even
+  # with SOLVER_PROXY_ENABLED off) or this stack fails to deploy.
   flarenet:
     external: true

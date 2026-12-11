@@ -12,8 +12,9 @@
  * Reads raw wikitext through the MediaWiki API (the plain `?action=raw` URL
  * sits behind a Cloudflare challenge), where every Pokemon is written as a
  * `{{MSP/GO|<code>|<name>|...}}` template — far more stable to parse than
- * rendered HTML. With `FLARESOLVERR_ENABLED=true`, a request Cloudflare blocks
- * is retried through FlareSolverr; a request it allows always goes direct, so
+ * rendered HTML. With `SOLVER_PROXY_ENABLED=true`, a request Cloudflare blocks
+ * is retried through a challenge-solving proxy speaking the FlareSolverr API
+ * (FlareSolverr, Byparr, ...); a request it allows always goes direct, so
  * the fallback stops being used by itself once a block lifts.
  * Any structural surprise throws rather than returning a
  * partial list — availability-store.ts records that as a failed update and
@@ -35,8 +36,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
  * Bulbapedia returns during brief outages. Its length is the retry count. */
 const GATEWAY_RETRY_DELAYS_MS = [10_000, 30_000];
 const GATEWAY_ERROR_STATUSES = new Set([502, 503, 504]);
-const DEFAULT_FLARESOLVERR_URL = 'http://flaresolverr:8191';
-const FLARESOLVERR_TIMEOUT_MS = 60_000;
+const DEFAULT_SOLVER_PROXY_URL = 'http://flaresolverr:8191';
+const SOLVER_PROXY_TIMEOUT_MS = 60_000;
 const HTML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', nbsp: ' ' };
 
 const DYNAMAX_PAGE = 'Dynamax (GO)';
@@ -952,7 +953,7 @@ interface WikitextResponse {
   error?: { info?: string };
 }
 
-interface FlareSolverrResponse {
+interface SolverProxyResponse {
   status?: string;
   message?: string;
   solution?: { response?: string };
@@ -969,7 +970,7 @@ async function fetchDirect(url: URL, page: string): Promise<WikitextResponse> {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     // A Cloudflare block won't clear in seconds, so it goes straight to the
-    // caller (and the FlareSolverr fallback) instead of being retried.
+    // caller (and the solver proxy fallback) instead of being retried.
     if (
       attempt >= GATEWAY_RETRY_DELAYS_MS.length ||
       !GATEWAY_ERROR_STATUSES.has(response.status) ||
@@ -999,45 +1000,46 @@ async function fetchDirect(url: URL, page: string): Promise<WikitextResponse> {
   return (await response.json()) as WikitextResponse;
 }
 
-function isFlareSolverrEnabled(): boolean {
-  return process.env['FLARESOLVERR_ENABLED']?.trim().toLowerCase() === 'true';
+function isSolverProxyEnabled(): boolean {
+  return process.env['SOLVER_PROXY_ENABLED']?.trim().toLowerCase() === 'true';
 }
 
 /**
- * Loads the API URL in FlareSolverr's headless browser. The browser wraps the
+ * Loads the API URL in the solver proxy's headless browser through the
+ * FlareSolverr `/v1` API, which Byparr also implements. The browser wraps the
  * JSON in its viewer page, as a `<pre>` with `&`, `<`, `>` and non-breaking
- * spaces escaped. FlareSolverr reports its own failures as JSON under an error
+ * spaces escaped. The proxy reports its own failures as JSON under an error
  * status, so its body is read whatever the status.
  */
-async function fetchViaFlareSolverr(url: URL): Promise<WikitextResponse> {
-  const flareSolverrUrl = process.env['FLARESOLVERR_URL']?.trim() || DEFAULT_FLARESOLVERR_URL;
+async function fetchViaSolverProxy(url: URL): Promise<WikitextResponse> {
+  const proxyUrl = process.env['SOLVER_PROXY_URL']?.trim() || DEFAULT_SOLVER_PROXY_URL;
   let response: Response;
   let text: string;
   try {
-    response = await fetch(new URL('/v1', flareSolverrUrl), {
+    response = await fetch(new URL('/v1', proxyUrl), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         cmd: 'request.get',
         url: url.href,
-        maxTimeout: FLARESOLVERR_TIMEOUT_MS,
+        maxTimeout: SOLVER_PROXY_TIMEOUT_MS,
       }),
-      signal: AbortSignal.timeout(FLARESOLVERR_TIMEOUT_MS + REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(SOLVER_PROXY_TIMEOUT_MS + REQUEST_TIMEOUT_MS),
     });
     text = await response.text();
   } catch (err: unknown) {
     // Node's fetch only says "fetch failed"; the cause names the actual
-    // problem, e.g. ENOTFOUND when the server isn't on FlareSolverr's network.
+    // problem, e.g. ENOTFOUND when the server isn't on the proxy's network.
     const cause = err instanceof Error && err.cause instanceof Error ? err.cause : err;
     throw new Error(cause instanceof Error ? cause.message : String(cause));
   }
 
-  let result: FlareSolverrResponse;
+  let result: SolverProxyResponse;
   try {
-    result = JSON.parse(text) as FlareSolverrResponse;
+    result = JSON.parse(text) as SolverProxyResponse;
   } catch {
     throw new Error(
-      `${String(response.status)} with a non-JSON reply from ${flareSolverrUrl}, check FLARESOLVERR_URL`
+      `${String(response.status)} with a non-JSON reply from ${proxyUrl}, check SOLVER_PROXY_URL`
     );
   }
   if (result.status !== 'ok' || !result.solution) {
@@ -1074,17 +1076,17 @@ export async function fetchWikitext(page: string): Promise<string> {
   try {
     body = await fetchDirect(url, page);
   } catch (err: unknown) {
-    if (!(err instanceof CloudflareBlockError) || !isFlareSolverrEnabled()) {
+    if (!(err instanceof CloudflareBlockError) || !isSolverProxyEnabled()) {
       throw err;
     }
     // A successful fallback looks fully healthy in Settings, so this line is
     // how to tell the block is still there.
-    console.log(`Bulbapedia: "${page}" blocked by Cloudflare, retrying via FlareSolverr.`);
+    console.log(`Bulbapedia: "${page}" blocked by Cloudflare, retrying via the solver proxy.`);
     try {
-      body = await fetchViaFlareSolverr(url);
+      body = await fetchViaSolverProxy(url);
     } catch (fallbackErr: unknown) {
       const reason = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
-      throw new Error(`${err.message}; FlareSolverr failed: ${reason}`);
+      throw new Error(`${err.message}; solver proxy failed: ${reason}`);
     }
   }
   if (!body.parse?.wikitext) {
