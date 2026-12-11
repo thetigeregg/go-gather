@@ -1238,6 +1238,7 @@ describe('fetchWikitext', () => {
 
     it('stays direct when the flag is off', async () => {
       vi.stubEnv('SOLVER_PROXY_ENABLED', undefined);
+      vi.stubEnv('FLARESOLVERR_ENABLED', undefined);
       const fetchMock = stubBlockThen(solved(viewerPage('{}')));
 
       await expect(fetchWikitext('Dynamax (GO)')).rejects.toThrow(new Error(BLOCK_MESSAGE));
@@ -1301,6 +1302,28 @@ describe('fetchWikitext', () => {
       await fetchWikitext('Dynamax (GO)');
 
       expect(fetchMock.mock.calls[1][0].href).toBe('http://127.0.0.1:9000/v1');
+    });
+
+    it('falls back to the legacy FLARESOLVERR_* names', async () => {
+      vi.stubEnv('FLARESOLVERR_ENABLED', 'true');
+      vi.stubEnv('FLARESOLVERR_URL', 'http://legacy:8191');
+      const fetchMock = stubBlockThen(solved(viewerPage('{"parse":{"wikitext":"text"}}')));
+
+      await expect(fetchWikitext('Dynamax (GO)')).resolves.toBe('text');
+
+      expect(fetchMock.mock.calls[1][0].href).toBe('http://legacy:8191/v1');
+    });
+
+    it('prefers SOLVER_PROXY_* over the legacy names, treating blank as unset', async () => {
+      vi.stubEnv('SOLVER_PROXY_ENABLED', '');
+      vi.stubEnv('FLARESOLVERR_ENABLED', 'true');
+      vi.stubEnv('SOLVER_PROXY_URL', 'http://byparr:8191');
+      vi.stubEnv('FLARESOLVERR_URL', 'http://legacy:8191');
+      const fetchMock = stubBlockThen(solved(viewerPage('{"parse":{"wikitext":"text"}}')));
+
+      await expect(fetchWikitext('Dynamax (GO)')).resolves.toBe('text');
+
+      expect(fetchMock.mock.calls[1][0].href).toBe('http://byparr:8191/v1');
     });
 
     it('accepts the flag in any case and uses the default for a blank URL', async () => {

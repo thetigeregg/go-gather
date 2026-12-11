@@ -1000,8 +1000,21 @@ async function fetchDirect(url: URL, page: string): Promise<WikitextResponse> {
   return (await response.json()) as WikitextResponse;
 }
 
+/**
+ * Reads `SOLVER_PROXY_<name>`, falling back to the legacy `FLARESOLVERR_<name>`
+ * so deployments set up before the rename keep working. Blank counts as
+ * unset, since docker-compose passes an unset variable through as "".
+ */
+function solverProxyEnv(name: 'ENABLED' | 'URL'): string | undefined {
+  return (
+    process.env[`SOLVER_PROXY_${name}`]?.trim() ||
+    process.env[`FLARESOLVERR_${name}`]?.trim() ||
+    undefined
+  );
+}
+
 function isSolverProxyEnabled(): boolean {
-  return process.env['SOLVER_PROXY_ENABLED']?.trim().toLowerCase() === 'true';
+  return solverProxyEnv('ENABLED')?.toLowerCase() === 'true';
 }
 
 /**
@@ -1012,7 +1025,7 @@ function isSolverProxyEnabled(): boolean {
  * status, so its body is read whatever the status.
  */
 async function fetchViaSolverProxy(url: URL): Promise<WikitextResponse> {
-  const proxyUrl = process.env['SOLVER_PROXY_URL']?.trim() || DEFAULT_SOLVER_PROXY_URL;
+  const proxyUrl = solverProxyEnv('URL') ?? DEFAULT_SOLVER_PROXY_URL;
   let response: Response;
   let text: string;
   try {
