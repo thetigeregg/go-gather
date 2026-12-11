@@ -469,3 +469,7 @@
 ## v0.32.9 - 2026-12-10
 
 - 8135817 fix(sync): rerun catalog sync early after a failed run (#157)
+
+## v0.32.10 - 2026-12-11
+
+- 392ed12 refactor(sync): rename FlareSolverr config to generic solver proxy (#159)
