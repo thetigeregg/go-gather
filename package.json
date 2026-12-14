@@ -92,7 +92,7 @@
     "eslint-plugin-unused-imports": "^4.4.1",
     "fake-indexeddb": "^6.2.9",
     "husky": "^9.1.7",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.2.0",
     "lint-staged": "^17.7.0",
     "npm-check-updates": "23.1.1",
     "plist": "^5.1.3",
