@@ -477,3 +477,7 @@
 ## v0.32.11 - 2026-12-15
 
 - 49962b5 chore(deps): bump Angular, Capacitor, Ionic, tooling and Node 24.24 (#166)
+
+## v0.32.12 - 2026-12-15
+
+- 1cb0f35 chore(deps): bump Capacitor plugins to v9 and firebase to 13 (#167)
