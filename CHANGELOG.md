@@ -473,3 +473,7 @@
 ## v0.32.10 - 2026-12-11
 
 - 392ed12 refactor(sync): rename FlareSolverr config to generic solver proxy (#159)
+
+## v0.32.11 - 2026-12-15
+
+- 49962b5 chore(deps): bump Angular, Capacitor, Ionic, tooling and Node 24.24 (#166)
