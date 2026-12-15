@@ -20,6 +20,9 @@ const config: CapacitorConfig = {
     CapacitorSQLite: {
       iosDatabaseLocation: 'Library/CapacitorDatabase',
       iosIsEncryption: false,
+      // v9 stopped excluding iosDatabaseLocation from iCloud backups by default;
+      // keep the v8 behaviour.
+      iosExcludeFromBackup: true,
     },
     LiveUpdate: {
       autoUpdateStrategy: 'none',
