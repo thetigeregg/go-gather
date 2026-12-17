@@ -91,6 +91,8 @@ jobs:
           file: server/Dockerfile
           push: false
           provenance: false
+          cache-from: type=gha,scope=go-gather-server
+          cache-to: type=gha,mode=max,scope=go-gather-server
 
       - name: Build edge image (no push)
         uses: docker/build-push-action@v7
@@ -99,3 +101,5 @@ jobs:
           file: edge/Dockerfile
           push: false
           provenance: false
+          cache-from: type=gha,scope=go-gather-edge
+          cache-to: type=gha,mode=max,scope=go-gather-edge
