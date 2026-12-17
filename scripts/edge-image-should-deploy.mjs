@@ -2,13 +2,21 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { listChangedFiles, writeGithubOutput } from './release-diff.mjs';
+import {
+  listChangedFiles,
+  manifestDiffHasNonVersionChanges,
+  readManifestDiff,
+  writeGithubOutput,
+} from './release-diff.mjs';
 
 const EDGE_IMAGE_PATH_PREFIXES = ['edge/', 'src/', 'shared/'];
 
+// Every release commit bumps the `version` field in these, so they only count
+// when something else in them changed (see evaluateEdgeImageDeploy).
+export const VERSIONED_MANIFESTS = ['package.json', 'package-lock.json'];
+
 const EDGE_IMAGE_ROOT_FILES = new Set([
-  'package.json',
-  'package-lock.json',
+  ...VERSIONED_MANIFESTS,
   'angular.json',
   'ionic.config.json',
   'capacitor.config.ts',
@@ -32,6 +40,7 @@ export function matchesEdgeImagePath(filePath) {
 
 export function evaluateEdgeImageDeploy({
   changedFiles = [],
+  manifestDiff = '',
   hasPreviousTag = true,
   force = false,
 } = {}) {
@@ -43,9 +52,16 @@ export function evaluateEdgeImageDeploy({
     return { shouldPublish: true, matchedPaths: ['no-previous-tag'], changedFiles };
   }
 
+  // A manifest listed as changed with an empty diff means the diff couldn't be
+  // read (readManifestDiff swallows git errors): publish rather than skip.
+  const manifestHasRealChanges =
+    typeof manifestDiff !== 'string' ||
+    manifestDiff.trim().length === 0 ||
+    manifestDiffHasNonVersionChanges(manifestDiff);
   const matchedPaths = changedFiles
+    .map((filePath) => filePath.replace(/\\/g, '/'))
     .filter(matchesEdgeImagePath)
-    .map((filePath) => filePath.replace(/\\/g, '/'));
+    .filter((filePath) => manifestHasRealChanges || !VERSIONED_MANIFESTS.includes(filePath));
 
   return matchedPaths.length > 0
     ? { shouldPublish: true, matchedPaths, changedFiles }
@@ -101,7 +117,19 @@ export function resolveEdgeImageDeployDecision({
     changedFiles ??
     listChangedFiles({ base: hasPreviousTag ? base : null, head, execFileSyncFn, cwd });
 
-  return evaluateEdgeImageDeploy({ changedFiles: resolvedChangedFiles, hasPreviousTag });
+  const manifestChanged = resolvedChangedFiles.some((filePath) =>
+    VERSIONED_MANIFESTS.includes(filePath.replace(/\\/g, '/'))
+  );
+  const manifestDiff =
+    hasPreviousTag && manifestChanged
+      ? readManifestDiff({ base, head, paths: VERSIONED_MANIFESTS, execFileSyncFn, cwd })
+      : '';
+
+  return evaluateEdgeImageDeploy({
+    changedFiles: resolvedChangedFiles,
+    manifestDiff,
+    hasPreviousTag,
+  });
 }
 
 function main() {
