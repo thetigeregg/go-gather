@@ -481,3 +481,7 @@
 ## v0.32.12 - 2026-12-15
 
 - 1cb0f35 chore(deps): bump Capacitor plugins to v9 and firebase to 13 (#167)
+
+## v0.32.13 - 2026-12-17
+
+- bfaf8b2 fix(ci): skip edge rebuild on release version bumps (#168)
