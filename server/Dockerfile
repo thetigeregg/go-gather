@@ -7,7 +7,9 @@
 ARG OTA_PREVIOUS_IMAGE=node:24.24.0-slim
 FROM ${OTA_PREVIOUS_IMAGE} AS ota-previous
 
-# --- Stage 1: web + OTA artifact builder (needs Angular/Ionic devDependencies) ---
+# --- Stage 1: OTA artifact builder (needs Angular/Ionic devDependencies) ---
+# No plain `npm run build` here: build-ios-live-update-artifacts.mjs runs its
+# own ios-prod build into www/ios-ota, and only /app/ota leaves this stage.
 FROM node:24.24.0-slim AS builder
 WORKDIR /app
 ENV HUSKY=0
@@ -22,7 +24,6 @@ COPY angular.json tsconfig.json tsconfig.app.json tsconfig.spec.json ionic.confi
 COPY config ./config
 COPY scripts ./scripts
 COPY src ./src
-RUN npm run build
 
 ARG BUILD_IOS_LIVE_UPDATE=false
 ARG IOS_OTA_NATIVE_BUILD_NUMBER
