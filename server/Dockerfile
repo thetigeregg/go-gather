@@ -7,6 +7,23 @@
 ARG OTA_PREVIOUS_IMAGE=node:24.24.0-slim
 FROM ${OTA_PREVIOUS_IMAGE} AS ota-previous
 
+# --- Dependency manifests with the release version pinned ---
+# Every release bumps "version" in package.json and package-lock.json. Copying
+# them as-is would invalidate the npm ci layers below on every release, so
+# installs run from copies with the version set to 0.0.0: they stay
+# byte-identical (and the install layers cached) until dependencies change.
+# The real package.json is copied in after each install.
+FROM node:24.24.0-slim AS manifests
+WORKDIR /manifests
+COPY package.json package-lock.json ./
+RUN node -e 'const fs = require("node:fs"); \
+  for (const file of ["package.json", "package-lock.json"]) { \
+    const json = JSON.parse(fs.readFileSync(file, "utf8")); \
+    json.version = "0.0.0"; \
+    if (json.packages && json.packages[""]) json.packages[""].version = "0.0.0"; \
+    fs.writeFileSync(file, JSON.stringify(json, null, 2) + "\n"); \
+  }'
+
 # --- Stage 1: OTA artifact builder (needs Angular/Ionic devDependencies) ---
 # No plain `npm run build` here: build-ios-live-update-artifacts.mjs runs its
 # own ios-prod build into www/ios-ota, and only /app/ota leaves this stage.
@@ -15,10 +32,12 @@ WORKDIR /app
 ENV HUSKY=0
 RUN apt-get update && apt-get install -y --no-install-recommends zip && rm -rf /var/lib/apt/lists/*
 
-COPY package.json package-lock.json ./
+COPY --from=manifests /manifests/ ./
 COPY shared ./shared
 COPY server/package.json ./server/package.json
 RUN npm ci --ignore-scripts
+# The OTA script reads the bundle's semver from here.
+COPY package.json ./
 
 COPY angular.json tsconfig.json tsconfig.app.json tsconfig.spec.json ionic.config.json capacitor.config.ts ./
 COPY config ./config
@@ -49,7 +68,7 @@ FROM node:24.24.0-slim
 WORKDIR /app
 ENV TZ=UTC HUSKY=0
 
-COPY package.json package-lock.json ./
+COPY --from=manifests /manifests/ ./
 COPY shared ./shared
 COPY server/package.json ./server/package.json
 # --ignore-scripts skips the root's husky "prepare" script (which would
@@ -58,6 +77,7 @@ COPY server/package.json ./server/package.json
 # native bindings for every platform in the package itself, so no build
 # step is needed for it.
 RUN npm ci --ignore-scripts --omit=dev
+COPY package.json ./
 
 COPY server/src ./server/src
 COPY --from=builder /app/ota ./server/ota
