@@ -69,6 +69,17 @@ test('evaluateEdgeImageDeploy publishes when manifests change beyond the version
   assert.deepEqual(decision.matchedPaths, ['package.json', 'package-lock.json']);
 });
 
+test('evaluateEdgeImageDeploy publishes changed manifests when their diff is unreadable', () => {
+  const decision = evaluateEdgeImageDeploy({
+    changedFiles: ['package.json', 'package-lock.json'],
+    manifestDiff: '',
+    hasPreviousTag: true,
+  });
+
+  assert.equal(decision.shouldPublish, true);
+  assert.deepEqual(decision.matchedPaths, ['package.json', 'package-lock.json']);
+});
+
 test('evaluateEdgeImageDeploy still publishes other edge paths alongside a version bump', () => {
   const decision = evaluateEdgeImageDeploy({
     changedFiles: ['package.json', 'src/app/foo.ts'],

@@ -52,7 +52,12 @@ export function evaluateEdgeImageDeploy({
     return { shouldPublish: true, matchedPaths: ['no-previous-tag'], changedFiles };
   }
 
-  const manifestHasRealChanges = manifestDiffHasNonVersionChanges(manifestDiff);
+  // A manifest listed as changed with an empty diff means the diff couldn't be
+  // read (readManifestDiff swallows git errors): publish rather than skip.
+  const manifestHasRealChanges =
+    typeof manifestDiff !== 'string' ||
+    manifestDiff.trim().length === 0 ||
+    manifestDiffHasNonVersionChanges(manifestDiff);
   const matchedPaths = changedFiles
     .map((filePath) => filePath.replace(/\\/g, '/'))
     .filter(matchesEdgeImagePath)
