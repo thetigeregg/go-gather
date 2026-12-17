@@ -5,7 +5,22 @@ import {
   evaluateEdgeImageDeploy,
   matchesEdgeImagePath,
   parseEdgeImageShouldDeployArgs,
+  resolveEdgeImageDeployDecision,
 } from './edge-image-should-deploy.mjs';
+
+const VERSION_ONLY_DIFF = [
+  'diff --git a/package.json b/package.json',
+  '--- a/package.json',
+  '+++ b/package.json',
+  '-  "version": "0.32.11",',
+  '+  "version": "0.32.12",',
+].join('\n');
+
+const DEPENDENCY_DIFF = [
+  VERSION_ONLY_DIFF,
+  '-    "@angular/core": "^21.0.0",',
+  '+    "@angular/core": "^21.1.0",',
+].join('\n');
 
 test('matchesEdgeImagePath matches edge/web build trees and manifests only', () => {
   assert.equal(matchesEdgeImagePath('edge/Caddyfile'), true);
@@ -30,6 +45,79 @@ test('evaluateEdgeImageDeploy publishes for edge/src/shared changes', () => {
 
   assert.equal(decision.shouldPublish, true);
   assert.deepEqual(decision.matchedPaths, ['edge/Caddyfile']);
+});
+
+test('evaluateEdgeImageDeploy skips manifests whose only change is the release version bump', () => {
+  const decision = evaluateEdgeImageDeploy({
+    changedFiles: ['package.json', 'package-lock.json', 'CHANGELOG.md', 'server/src/api.ts'],
+    manifestDiff: VERSION_ONLY_DIFF,
+    hasPreviousTag: true,
+  });
+
+  assert.equal(decision.shouldPublish, false);
+  assert.deepEqual(decision.matchedPaths, []);
+});
+
+test('evaluateEdgeImageDeploy publishes when manifests change beyond the version', () => {
+  const decision = evaluateEdgeImageDeploy({
+    changedFiles: ['package.json', 'package-lock.json', 'CHANGELOG.md'],
+    manifestDiff: DEPENDENCY_DIFF,
+    hasPreviousTag: true,
+  });
+
+  assert.equal(decision.shouldPublish, true);
+  assert.deepEqual(decision.matchedPaths, ['package.json', 'package-lock.json']);
+});
+
+test('evaluateEdgeImageDeploy still publishes other edge paths alongside a version bump', () => {
+  const decision = evaluateEdgeImageDeploy({
+    changedFiles: ['package.json', 'src/app/foo.ts'],
+    manifestDiff: VERSION_ONLY_DIFF,
+    hasPreviousTag: true,
+  });
+
+  assert.equal(decision.shouldPublish, true);
+  assert.deepEqual(decision.matchedPaths, ['src/app/foo.ts']);
+});
+
+test('resolveEdgeImageDeployDecision reads the manifest diff between the tags', () => {
+  const calls = [];
+  const execFileSyncFn = (_cmd, args) => {
+    calls.push(args);
+    return args.includes('--name-only') ? 'package.json\npackage-lock.json\n' : VERSION_ONLY_DIFF;
+  };
+
+  const decision = resolveEdgeImageDeployDecision({
+    base: 'v0.32.11',
+    head: 'v0.32.12',
+    execFileSyncFn,
+  });
+
+  assert.equal(decision.shouldPublish, false);
+  assert.deepEqual(calls[1], [
+    'diff',
+    'v0.32.11..v0.32.12',
+    '--',
+    'package.json',
+    'package-lock.json',
+  ]);
+});
+
+test('resolveEdgeImageDeployDecision skips the manifest diff when no manifest changed', () => {
+  const calls = [];
+  const execFileSyncFn = (_cmd, args) => {
+    calls.push(args);
+    return 'src/app/foo.ts\n';
+  };
+
+  const decision = resolveEdgeImageDeployDecision({
+    base: 'v0.32.11',
+    head: 'v0.32.12',
+    execFileSyncFn,
+  });
+
+  assert.equal(decision.shouldPublish, true);
+  assert.equal(calls.length, 1);
 });
 
 test('evaluateEdgeImageDeploy skips server-only changes', () => {
