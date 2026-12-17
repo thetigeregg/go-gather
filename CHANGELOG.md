@@ -485,3 +485,7 @@
 ## v0.32.13 - 2026-12-17
 
 - bfaf8b2 fix(ci): skip edge rebuild on release version bumps (#168)
+
+## v0.32.14 - 2026-12-17
+
+- 03d4f27 perf(docker): drop unused web build from server image (#169)
