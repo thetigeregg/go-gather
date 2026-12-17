@@ -489,3 +489,7 @@
 ## v0.32.14 - 2026-12-17
 
 - 03d4f27 perf(docker): drop unused web build from server image (#169)
+
+## v0.32.15 - 2026-12-17
+
+- d9a5878 perf(docker): keep npm ci cached across release bumps (#170)
