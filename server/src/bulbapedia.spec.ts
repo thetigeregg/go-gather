@@ -551,6 +551,21 @@ describe('parseMegaReleases', () => {
     );
   });
 
+  it('dates an announced Mega with only an MS/HOME sprite, and warns', () => {
+    const releases = parse([
+      row(
+        'Jan 9, 2027',
+        '{{MS/HOME|0478M|Froslass}} || Mega {{GO|Froslass}} will be released for Froslass Super Mega Raid Day.'
+      ),
+    ]);
+
+    expect(releases).toContainEqual({ dexNr: 478, form: 'MEGA', releasedOn: '2027-01-09' });
+    expect(console.warn).toHaveBeenCalledTimes(1);
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/non-GO sprites \{\{MS\/HOME\|0478M\|Froslass\}\}/)
+    );
+  });
+
   it('ignores the MSP/HOME "yet to be released" table', () => {
     const releases = parse([]);
 
