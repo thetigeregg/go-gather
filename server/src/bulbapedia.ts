@@ -175,18 +175,19 @@ const RELEASE_DATE = /^([A-Za-z]{3})[A-Za-z]*\.? (\d{1,2}), (\d{4})/;
 // A date cell for a release that's announced but not yet scheduled.
 const UNSCHEDULED_DATE = /^(?:TBA|TBD)\b/i;
 const MSP_GO_TEMPLATE = /\{\{MSP\/GO\|([^}]*)\}\}/g;
-// Also the plain `{{MSP|…}}`, `{{MS|…}}` and `{{MSP/HOME|…}}` sprite
+// Also the plain `{{MSP|…}}`, `{{MS|…}}`, `{{MSP/HOME|…}}` and `{{MS/HOME|…}}` sprite
 // templates, used for Pokemon and forms with no GO sprite yet — read in the
 // unreleased lists and in release rows, since Bulbapedia lists an announced
 // release (e.g. a Mega) before GO has a sprite for it.
-const MSP_ANY_TEMPLATE = /\{\{MS(?:P(?:\/(?:GO|HOME))?)?\|([^}]*)\}\}/g;
-// Just the non-GO sprite templates (`{{MSP|…}}`, `{{MS|…}}`, `{{MSP/HOME|…}}`).
-const MSP_NON_GO_TEMPLATE = /\{\{MS(?:P(?:\/HOME)?)?\|([^}]*)\}\}/g;
+const MSP_ANY_TEMPLATE = /\{\{MS(?:P?\/HOME|P(?:\/GO)?)?\|([^}]*)\}\}/g;
+// Just the non-GO sprite templates (`{{MSP|…}}`, `{{MS|…}}`, `{{MSP/HOME|…}}`,
+// `{{MS/HOME|…}}`).
+const MSP_NON_GO_TEMPLATE = /\{\{MS(?:P?\/HOME|P)?\|([^}]*)\}\}/g;
 const MSP_GO_OPENER = '{{MSP/GO|';
 const UNRELEASED_FORMS_INTRO = 'yet to be made available';
 // Dex numbers alone, from any sprite template — for scanning commented-out
 // rows, whose content needn't be well-formed enough for parseMspGoCodes.
-const ANY_MSP_DEX_NR = /\{\{MS(?:P(?:\/(?:GO|HOME))?)?\|(?:size=\d+\|)?(\d{4})/g;
+const ANY_MSP_DEX_NR = /\{\{MS(?:P?\/HOME|P(?:\/GO)?)?\|(?:size=\d+\|)?(\d{4})/g;
 // `0892R`, `0003GMax s`, `0521 f`: a 4-digit dex number, optional form
 // letters, then optional space-separated modifiers (shiny/female) that don't
 // matter for Max availability.
@@ -325,7 +326,7 @@ export function templateCalls(wikitext: string, name: string): string[][] {
 
 /** Reads every sprite template in a wikitext fragment, in order — just
  * `{{MSP/GO|...}}` by default, or `{{MSP/GO|...}}` plus plain `{{MSP|...}}`,
- * `{{MS|...}}` and `{{MSP/HOME|...}}` with `MSP_ANY_TEMPLATE`. */
+ * `{{MS|...}}`, `{{MSP/HOME|...}}` and `{{MS/HOME|...}}` with `MSP_ANY_TEMPLATE`. */
 export function parseMspGoCodes(wikitext: string, template = MSP_GO_TEMPLATE): PokemonCode[] {
   return [...wikitext.matchAll(template)].map((match) => {
     const params = match[1].split('|').map((param) => param.trim());
