@@ -493,3 +493,7 @@
 ## v0.32.15 - 2026-12-17
 
 - d9a5878 perf(docker): keep npm ci cached across release bumps (#170)
+
+## v0.32.16 - 2026-12-18
+
+- 671aaaf fix(server): read MS/HOME sprites in Bulbapedia release rows (#172)
