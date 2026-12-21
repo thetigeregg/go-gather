@@ -54,7 +54,7 @@
     "@capacitor/share": "^9.0.2",
     "@capacitor/status-bar": "9.0.2",
     "@capawesome/capacitor-file-picker": "^9.0.0",
-    "@capawesome/capacitor-live-update": "^9.0.1",
+    "@capawesome/capacitor-live-update": "^9.0.2",
     "@go-gather/shared": "*",
     "@ionic/angular": "^9.1.0",
     "dayjs": "1.11.23",
