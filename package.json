@@ -88,7 +88,7 @@
     "angular-eslint": "^22.8.0",
     "eslint": "^10.17.0",
     "eslint-import-resolver-typescript": "^4.4.6",
-    "eslint-plugin-import-x": "^4.20.2",
+    "eslint-plugin-import-x": "^4.20.3",
     "eslint-plugin-unused-imports": "^4.4.1",
     "fake-indexeddb": "^6.2.9",
     "husky": "^9.1.7",
