@@ -497,3 +497,7 @@
 ## v0.32.16 - 2026-12-18
 
 - 671aaaf fix(server): read MS/HOME sprites in Bulbapedia release rows (#172)
+
+## v0.32.17 - 2026-12-21
+
+- 15030c6 chore(deps): bump Angular 22.3.4, fastify, firebase-admin, fastlane (#179)
