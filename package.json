@@ -74,7 +74,7 @@
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
     "@ionic/angular-toolkit": "^13.0.0",
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@thetigeregg/commitlint-config": "^2.0.4",
     "@thetigeregg/dev-cli": "^5.1.0",
     "@thetigeregg/lint-staged-config": "^2.0.0",
