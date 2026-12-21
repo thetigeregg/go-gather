@@ -501,3 +501,7 @@
 ## v0.32.17 - 2026-12-21
 
 - 15030c6 chore(deps): bump Angular 22.3.4, fastify, firebase-admin, fastlane (#179)
+
+## v0.33.0 - 2026-12-21
+
+- 12a32db feat(ios): lock iPhone to portrait orientation (#180)
