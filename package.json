@@ -45,7 +45,7 @@
     "@capacitor-firebase/messaging": "^9.0.0",
     "@capacitor/app": "9.0.2",
     "@capacitor/clipboard": "^9.0.2",
-    "@capacitor/core": "^9.2.0",
+    "@capacitor/core": "^9.2.1",
     "@capacitor/filesystem": "^9.0.0",
     "@capacitor/haptics": "9.0.0",
     "@capacitor/ios": "^9.2.0",
